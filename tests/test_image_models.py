@@ -636,3 +636,16 @@ def test_the_installer_adds_h3_image_by_name_and_moves_comfyui_only_then():
     # the text encoder is fetched only where FastH3's copy of the same file is not on disk
     assert '[ -s "$MODELS/FastH3-Comfy/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors" ] \\\n    || fetch Comfy-Org/MiniMax-H3-Image' in block
     assert "--h3-image" in (ROOT / "oneshot-setup.sh").read_text()
+
+
+def test_an_h3_image_edit_is_made_at_about_4_mp_in_the_pictures_shape():
+    """The page's default for MiniMax-H3-Image ("About 4 MP, the picture's shape"): not the picture's own size, which
+    the other models keep (512x512 to 1536x1536)."""
+    import spark_edit as SE
+
+    for source in ((1024, 1024), (5472, 3072), (640, 480), (7968, 2112)):
+        w, h = SE.h3_canvas(source)
+        assert w % 32 == 0 and h % 32 == 0
+        assert abs(w * h / (2048 * 2048) - 1) < 0.05, (source, w, h)
+        assert abs(w / h - source[0] / source[1]) < 0.03 * source[0] / source[1], (source, w, h)
+    assert SE.h3_canvas((1024, 1024)) == (2048, 2048)
