@@ -93,7 +93,8 @@ BEAT = 10        # seconds between the heartbeats a relay is sent; one silent fo
 SOCKET = re.compile(r"/[A-Za-z0-9_.+/-]{1,80}")
 # the files that are the app: a worker whose copy of any of them differs from this Spark's is updated before it is used
 CODE = ("VERSION", "*.py", "app/*.py", "app/*.json", "app/static/*.js", "app/static/index.html", "spark/*.py", "spark/*.sh",
-        "spark/tensorfold_h3/*.py", "spark/studio_split_h3/*.py", "spark/studio_mmaudio/*.py", "scripts/*.sh", "scripts/*.py")
+        "spark/tensorfold_h3/*.py", "spark/studio_split_h3/*.py", "spark/studio_mmaudio/*.py",
+        "spark/studio_decode_cleanup/*.py", "scripts/*.sh", "scripts/*.py")
 # Eight 56-frame 864x480 FastH3 clips (8 passes, int8 engine) through this app's own API on 2026-10-13, this Spark and
 # four workers on the 200G fabric, models loaded, one run each: 263.2, 129.8, 97.5, 69.0 and 65.0 s of wall time on
 # 1 to 5 Sparks (docs/multi-spark.md). With n Sparks the clips go in ceil(8 / n) rounds, so 8 / rounds is the most
@@ -419,6 +420,8 @@ def capable(kind: str, params: dict, info: dict | None, spark: bool = True) -> s
     missing = [str(one.get("id")) for one in adapters if isinstance(one, dict) and one.get("id") not in (info.get("loras") or [])]
     if missing:
         return "the LoRA " + ", ".join(missing) + " is not installed there"
+    if params.get("transformer") not in (None, "", "regular"):
+        return "the video model file is one of this machine's own: a worker renders on its regular files"
     encoder = params.get("text_encoder")
     if encoder not in (None, "", "regular") and Path(str(encoder)).name not in (info.get("text_encoders") or []):
         return f"the text encoder file is not on that {word_of(platform_of(info))}"

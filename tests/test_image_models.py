@@ -473,6 +473,49 @@ if __name__ == "__main__":
             print("ok", name)
 
 
+def test_an_h3_image_edit_takes_its_own_loras():
+    """MiniMax H3 Image takes LoRAs made for it (the hub's "h3-image" ones), not Qwen's; camera angles stay Qwen's."""
+    import picture_edit as E
+    from fastapi import HTTPException
+
+    home = Path(tempfile.mkdtemp())
+    (home / "uploads").mkdir()
+    (home / "uploads/room.png").write_bytes(b"png")
+    os.environ["SPARK_MODELS"] = str(home / "models")
+    installed = [{"id": "h3-image", "label": "MiniMax H3 Image", "note": ""}]
+    asked_for = []
+
+    def resolve(asked, target):
+        asked_for.append(target)
+        return [{"id": "real", "path": "/loras/real.safetensors", "strength": 0.5, "trigger": "ph0t0r34l"}] if asked else []
+
+    _, build = E.attach(home, ROOT, True, resolve, lambda path: home / path, lambda path: str(path), lambda: installed)
+    _, env, _ = build({"image": "uploads/room.png", "prompt": "a photograph of the room", "image_model": "h3-image",
+                       "resolution": 2048, "loras": [{"id": "real"}]}, "h1")
+    assert asked_for[-1] == "h3-image" and env["LORA"] == "/loras/real.safetensors:0.5"
+    assert json.loads(Path(env["SET_FILE"]).read_text())[0][0].startswith("ph0t0r34l ")  # the trigger opens the prompt
+    for params in ({"angles": [{"direction": "back"}]}, {"base": True}):
+        try:
+            build({"image": "uploads/room.png", "prompt": "night", "image_model": "h3-image", "resolution": 2048, **params}, "h2")
+            raise AssertionError(f"{params} was accepted")
+        except HTTPException as error:
+            assert "Qwen 2.1 Turbo's" in error.detail, error.detail
+
+
+def test_the_h3_image_workflow_chains_its_loras():
+    import spark_generate as G
+
+    class Args:
+        model, width, height, steps = "h3-image", 2048, 1152, None
+
+    plain = G.h3image_workflow(Args, "night", 3, ("room.png",))
+    assert plain["12"]["inputs"]["model"] == ["1", 0] and not any(n["class_type"] == "LoraLoaderModelOnly" for n in plain.values())
+    w = G.h3image_workflow(Args, "night", 3, ("room.png",), (("hub_a.safetensors", 0.5), ("hub_b.safetensors", 0.8)))
+    assert w["80"]["inputs"] == {"model": ["1", 0], "lora_name": "hub_a.safetensors", "strength_model": 0.5}
+    assert w["81"]["inputs"]["model"] == ["80", 0] and w["81"]["inputs"]["strength_model"] == 0.8
+    assert w["12"]["inputs"]["model"] == ["81", 0]
+
+
 def test_h3_image_is_offered_only_with_its_files_and_a_comfyui_that_knows_it():
     import server
 
@@ -555,7 +598,12 @@ def test_the_h3_image_workflow_follows_comfys_template_and_edits_from_pictures()
     class Args:
         model, width, height, steps = "h3-image", 1152, 2048, None
 
-    w = G.h3image_workflow(Args, 'A sign that reads "KEEPERS REST"', 7)
+    had = G.MODELS
+    G.MODELS = Path(tempfile.mkdtemp())  # no files on disk: the install's own int8 checkpoint and encoder are named
+    try:
+        w = G.h3image_workflow(Args, 'A sign that reads "KEEPERS REST"', 7)
+    finally:
+        G.MODELS = had
     assert w["1"]["inputs"]["unet_name"] == "minimax_h3_image_pruned_int8_convrot.safetensors"
     assert w["3"]["inputs"] == {"clip_name": G.H3_TEXT, "type": "minimax", "device": "default"}  # MiniMax H3's text encoder, FastH3's file
     assert w["4"]["inputs"]["vae_name"] == "minimax_h3_image_vae_fp16.safetensors"
