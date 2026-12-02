@@ -865,6 +865,17 @@ def test_palette_indexes_new_video_room_and_library_tools():
     assert out["opened"] == ["Video", True] and out["room"] == "Prompt Builder"
 
 
+def test_palette_finds_the_recent_features_by_their_own_words():
+    out = run("""answers["/api/library"] = [];
+      const acts = palActions(), match = q => acts.filter(x => q.split(/\\s+/).every(w => x.words.includes(w))).map(x => x.label);
+      out.found = ["break down", "share", "character sheet", "dialogue script", "chatterbox", "h3 image", "full size"].map(q => match(q));
+      acts.find(x => x.label === "Take the spoken lines from a script").run(); out.lines = [tab, C.goes, C.step];""")
+    want = ["Break down a clip", "Share a take", "Character sheets", "Take the spoken lines from a script", "Record a voice line", "New still or scouts", "Full-size viewer"]
+    for got, label in zip(out["found"], want):
+        assert label in got, (label, got)
+    assert out["lines"] == ["Create", "video", 2]
+
+
 def test_the_stage_offers_every_recipe_and_the_take_sheet_sets_one():
     out = run("""answers["/api/library"] = [];
       const home = viewHome(); out.home = text(home);
