@@ -822,28 +822,33 @@ function clearAllCreate() { const keys = [...Object.keys(C_TEXT), ...Object.keys
 // own, in the same form the wizard writes them, and put at the end of its shot; edited lines replace the ones put there
 const keptSig = () => JSON.stringify((C.dialogue || []).filter(l => (l.text || "").trim()));
 const keptStale = () => !!C.kept && keptSig() !== (C.keptSig || "[]");
+// `text` (a kept prompt without lines put in) with `lines` composed and put at the end of its shot
+async function keptWith(text, lines, length) {
+  if (!lines.length) return { text, add: "" };
+  const r = await api("/api/compose", { fields: { ...C, dialogue: lines, scene: "", action: "", camera: "", soundscape: "", music: "N/A", motion: null },
+    first_frame: !noFrame(), last_frame: !!lastOf(), ...length, references: isRef() ? Math.max(C.refs.length, refMedia() ? 0 : 1) : 0, referenced: isRef(), loras: [] });
+  const add = ((r.prompt.match(/\[Shot 1\] (.*)/) || [])[1] || "").trim();
+  text = text.replace(/ ?Mouths stay closed\./g, "").replace(/(overall_soundscape:[\s\S]*?)Only ambient sound is heard\./, "$1After the spoken lines only ambient sound is heard.");
+  const shot = text.match(/(detailed_description:|integrated_multimodal_description:)[\s\S]*?(?=\n\noverall_soundscape:|$)/);
+  if (shot) text = text.slice(0, shot.index + shot[0].length).replace(/\s+$/, "") + " " + add + text.slice(shot.index + shot[0].length);
+  else text = text.replace(/\s+$/, "") + "\n\n" + (isRef() ? "detailed_description:\n[Shot 1] " : "integrated_multimodal_description: [Shot 1] ") + add;
+  return { text, add };
+}
+const keptBase = () => C.keptLines ? C.kept.replace(" " + C.keptLines, "").replace(C.keptLines, "") : C.kept;
+// a kept prompt without its spoken lines, so a clip of a long video says only its own share of them
+const keptUnspoken = () => keptBase().replace(/[^.!?\n]*<d>[\s\S]*?<\/d>\s*/g, "").replace(/ ?Mouth movements follow the words\.[^\n]*?until the end of the clip\./g, "").replace(/[ \t]+\n/g, "\n");
 async function mergeKeptLines() {
   if (!keptStale()) return;
-  const lines = JSON.parse(keptSig());
   let text = C.prompt || C.kept;
   if (C.keptLines) text = text.replace(" " + C.keptLines, "").replace(C.keptLines, "");
-  let add = "";
-  if (lines.length) {
-    const r = await api("/api/compose", { fields: { ...C, scene: "", action: "", camera: "", soundscape: "", music: "N/A", motion: null },
-      first_frame: !noFrame(), last_frame: !!lastOf(), ...lengthOf(C), references: isRef() ? Math.max(C.refs.length, refMedia() ? 0 : 1) : 0, referenced: isRef(), loras: [] });
-    add = ((r.prompt.match(/\[Shot 1\] (.*)/) || [])[1] || "").trim();
-    text = text.replace(/ ?Mouths stay closed\./g, "").replace(/(overall_soundscape:[\s\S]*?)Only ambient sound is heard\./, "$1After the spoken lines only ambient sound is heard.");
-    const shot = text.match(/(detailed_description:|integrated_multimodal_description:)[\s\S]*?(?=\n\noverall_soundscape:|$)/);
-    if (shot) text = text.slice(0, shot.index + shot[0].length).replace(/\s+$/, "") + " " + add + text.slice(shot.index + shot[0].length);
-    else text = text.replace(/\s+$/, "") + "\n\n" + (isRef() ? "detailed_description:\n[Shot 1] " : "integrated_multimodal_description: [Shot 1] ") + add;
-  }
-  Object.assign(C, { prompt: text, kept: text, keptLines: add, keptSig: keptSig() });
+  const got = await keptWith(text, JSON.parse(keptSig()), lengthOf(C));
+  Object.assign(C, { prompt: got.text, kept: got.text, keptLines: got.add, keptSig: keptSig() });
 }
 function viewCreate() {
   // a remade clip's own prompt (rea-video.js reaRemake) stays when a size, pass count or reference changes: those
   // clear C.prompt so the prompt is composed again, and a remake has no fields to compose it from
   if (C.kept && !C.prompt) C.prompt = C.kept;
-  if (C.step >= 3 && keptStale()) mergeKeptLines().then(render).catch(e => toast(e.message));
+  if (C.step >= 3 && keptStale()) (C.parts = null, mergeKeptLines()).then(render).catch(e => toast(e.message));
   const body = el("div");
   const steps = el("div", { class: "steps" }, STEPS.map((name, i) => el("button", { class: i === C.step ? "on" : "", onclick: () => { C.step = i; render(); } }, i === 1 && isRef() ? "2. " + refWord() : name)));
   const next = el("div", { class: "row", style: "margin-top:14px" }, el("button", { class: "fit", disabled: C.step === 0, onclick: () => { C.step--; render(); } }, "Back"),
@@ -990,18 +995,25 @@ function viewCreate() {
     // a long video with spoken lines: one prompt for each clip, each with its own share of the lines (lineParts)
     const boxes = el("div");
     const again = async () => { const parts = lineParts();
+      // a remade clip's own prompt (its scene, place and references) is each clip's, with that clip's share of the lines
+      if (C.kept) { const base = keptUnspoken(); C.parts = await Promise.all(parts.map(async lines => (await keptWith(base, lines, { seconds: 15 })).text));
+        C.prompt = C.parts[0]; render(); return; }
       // each clip's action is its own story beat (one line per 15 s clip in step 1; the last holds for the rest): given
       // the whole scene's action, a later clip acts the story out again from the start
       const beats = (C.beats || "").split("\n").map(b => b.trim()).filter(Boolean);
-      C.parts = await Promise.all(parts.map(async (lines, i) => (await api("/api/compose", { fields: { ...C, dialogue: lines, ...(beats.length ? { action: beats[Math.min(i, beats.length - 1)] } : {}) }, first_frame: false, seconds: 15 })).prompt));
+      C.parts = await Promise.all(parts.map(async (lines, i) => (await api("/api/compose", { fields: { ...C, dialogue: lines, ...(beats.length ? { action: beats[Math.min(i, beats.length - 1)] } : {}), motion: isRef() ? motionFields() : null }, first_frame: false, seconds: 15,
+        references: isRef() ? Math.max(C.refs.length, refMedia() ? 0 : 1) : 0, referenced: isRef(), loras: isRef() ? lorasOf(C) : [] })).prompt));
       C.prompt = C.parts[0]; render(); };
     if (!C.prompt || !C.parts || C.parts.length !== partCount()) again();
     else C.parts.forEach((text, i) => { const area = el("textarea", { style: "min-height:180px;font-family:ui-monospace,monospace;font-size:13.5px", oninput: () => { C.parts[i] = area.value; if (!i) C.prompt = area.value; } });
       area.value = text; put(boxes, field("Clip " + (i + 1) + " of " + C.parts.length + " · " + (i * 15) + " to " + Math.min(Number(C.seconds), (i + 1) * 15) + " s", area)); });
     put(body, el("h2", {}, "Review the prompts"), el("div", { class: "note" }, "The lines are shared out between the " + partCount() + " clips of this video, so each clip says only its own. Each clip opens on the last frame of the one before. Edit them freely; “Rebuild” discards edits."), boxes,
-      el("div", { class: "row", style: "margin-top:8px" }, el("button", { class: "fit", onclick: again }, "Rebuild from steps 1–3"), el("span")));
+      el("div", { class: "row", style: "margin-top:8px" }, el("button", { class: "fit", onclick: () => { Object.assign(C, { kept: "", keptLines: "", keptSig: "" }); again(); } }, "Rebuild from steps 1–3"), el("span")));
   } else if (C.step === 3) {
-    const area = bind(C, "prompt", el("textarea", { style: "min-height:260px;font-family:ui-monospace,monospace;font-size:13.5px" }), () => { if (C.kept) C.kept = C.prompt; });
+    // a prompt typed or pasted here is the person's own: kept through a change of length, settings or lines (as a
+    // remade clip's is), and shared out between the clips of a long video, until “Rebuild” discards it
+    const area = bind(C, "prompt", el("textarea", { style: "min-height:260px;font-family:ui-monospace,monospace;font-size:13.5px" }), () => {
+      if (!C.kept) Object.assign(C, { keptLines: "", keptSig: keptSig() }); C.kept = C.prompt; });
     const again = async () => { C.kept = ""; C.keptLines = ""; C.keptSig = ""; const r = await api("/api/compose", { fields: { ...C, motion: isRef() ? motionFields() : null }, first_frame: !noFrame(), last_frame: !!lastOf(), ...lengthOf(C), references: isRef() ? Math.max(C.refs.length, refMedia() ? 0 : 1) : 0, referenced: isRef(), loras: isRef() ? lorasOf(C) : [] }); C.prompt = r.prompt; area.value = r.prompt; negShow(warned); };
     const warned = el("div"); area.addEventListener("change", () => negShow(warned));
     // a prompt pasted here goes to the model as it is; when it holds spoken lines, offer to take them into step 3
