@@ -2802,7 +2802,13 @@ def rea_video_report(job_id: str) -> dict:
     archive = inside(outputs[1])
     if archive.suffix.lower() != ".zip" or archive.parent != HOME.resolve() / "analysis":
         raise HTTPException(400, "this breakdown has no Studio report package")
-    return rea_video.report(archive)
+    out = rea_video.report(archive)
+    # a clip this Studio rendered keeps its recipe in sparks/takes.jsonl: a remake starts from that, not from guesses
+    try:
+        out["take"] = hub.takes().get(relative(inside((job.get("params") or {}).get("video") or "")))
+    except (HTTPException, ValueError):
+        out["take"] = None
+    return out
 
 
 @app.get("/api/state")

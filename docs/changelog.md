@@ -6,6 +6,10 @@ Historical release notes, retained as written for provenance. Old install comman
 
 ## Unreleased
 
+**Blockout opens from the Studio on Linux, and its exports come in with one click.** `bash scripts/setup-blockout.sh` builds Sam Wasserman's Blockout (Apache-2.0, pinned by commit) into `~/Projects/blockout` (`BLOCKOUT_DIR`). Its card in Apps and its panel on the Import tab open it on this computer's desktop and list its newest shot exports, found in its own project layout (`BLOCKOUT_PROJECTS` says where to look); *Bring in* takes one in as a dropped ZIP would be, with its reference clip, stills, prompt and Motion Previs pack. Both answer only on this computer.
+
+**Remake a clip with its own settings.** A finished clip's line in `sparks/takes.jsonl` now keeps its whole recipe (prompt, size, length, passes, seed, LoRAs, models and references). A breakdown of a clip this Studio made offers *Remake with its own settings*, which loads all of it into Create; the prompt stays when the size, passes or references change, and lines added in step 3 are put into it.
+
 **Chatterbox Turbo is an optional local Voice engine for smaller NVIDIA cards.** `bash scripts/setup-chatterbox.sh`
 installs it in its own environment and downloads Resemble AI's MIT-licensed weights. On a Linux Studio with under
 50 GB of RAM, Voice uses it after a restart. Takes run one at a time in the Studio queue, one English speaker per

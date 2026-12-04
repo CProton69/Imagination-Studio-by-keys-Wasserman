@@ -105,6 +105,9 @@ const APPS = () => [
 ];
 // each app of Wasserman's Filmmaker Suite (suite.js): its own icon, opening where the Studio takes its work
 const AP_SUITE_GO = { previs: () => go("Motion Previs") };
+// Blockout's card opens its own panel on the Import tab: open the app, bring its newest export in (suite.js blockoutPanel)
+const AP_SUITE_OWN = { blockout: () => { if (typeof BLK !== "undefined") BLK.state = null; go("Import");
+  setTimeout(() => { const n = document.getElementById("su-blockout"); if (n && n.scrollIntoView) n.scrollIntoView({ behavior: "smooth", block: "start" }); }, 80); } };
 function apSuite() { if (typeof suApps !== "function") return [];
   if (typeof SU !== "undefined" && SU.apps === null && typeof suLoad === "function" && !AP.suite) { AP.suite = true; suLoad().then(() => {
     if (tab === "Apps") render();
@@ -112,7 +115,7 @@ function apSuite() { if (typeof suApps !== "function") return [];
   }).catch(() => {}); }
   const seen = new Set();
   return suApps().filter(a => a.id !== "editor" && SU_ICON[a.id] && !seen.has(SU_ICON[a.id]) && seen.add(SU_ICON[a.id])).map(a => ({ id: "suite-" + a.id, cat: "suite", title: a.name, one: a.what || "", src: "art/suite/" + SU_ICON[a.id] + ".webp", sign: "suite", icon: true,
-    run: AP_SUITE_GO[SU_ROLE[a.id]] || (() => go("Import")) })); }
+    run: AP_SUITE_OWN[a.id] || AP_SUITE_GO[SU_ROLE[a.id]] || (() => go("Import")) })); }
 
 // what an app does on this machine now: {run, off, need}; a LoRA app follows the hub's own state of that LoRA
 function apState(a) {

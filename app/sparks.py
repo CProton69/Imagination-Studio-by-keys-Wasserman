@@ -79,6 +79,10 @@ LIMIT = 5        # the most Sparks a job may ask for: five, the Sparks there are
 PORT = 7870      # a worker's app, on its own 127.0.0.1
 POLL = float(os.environ.get("STUDIO_SPARK_POLL", "2"))     # seconds between looks at a worker's job
 LOST = float(os.environ.get("STUDIO_SPARK_LOST", "60"))    # a worker silent this long while it renders is down
+# what a finished clip's line in takes.jsonl keeps of its job, so Remake in the Library can load it into Create again
+RECIPE = ("prompt", "prompts", "image", "last_image", "preset", "quality", "seed", "frames", "seconds", "width", "height",
+          "steps", "loras", "text_encoder", "transformer", "engine", "references", "ref_turbo", "refmods",
+          "reference_videos", "reference_audios", "reference_video_sound", "motion", "pace", "silent", "total_seconds", "beats")
 CALL = float(os.environ.get("STUDIO_SPARK_CALL", "10"))    # the longest one request to a worker may take
 MOVES = 2        # a clip is taken back from a worker at most this often; after that it renders on this Spark
 DISK_GB = 2      # a worker with less free disk than this is not given a clip
@@ -1583,7 +1587,9 @@ class Hub:
                              if params.get(key) not in (None, "", [])},
                 "spark": job.get("spark") or self.name, "address": job.get("remote"), "sparks": self.asked(job),
                 "moved": job.get("moved") or None, "elapsed": round(time.time() - job["started"], 1) if job.get("started") else None,
-                "finished": time.time()}
+                "finished": time.time(),
+                # the whole recipe, prompt uncut, so a remake from the Library comes back with every setting
+                "recipe": {key: params[key] for key in RECIPE if params.get(key) not in (None, "", [])}}
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
             with open(self.folder / "takes.jsonl", "a") as out:

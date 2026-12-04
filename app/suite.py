@@ -36,6 +36,7 @@ from urllib.parse import quote, urlsplit
 from xml.sax.saxutils import quoteattr
 
 import take_names  # where a take's files are, in either layout, beside this file
+import blockout as blockout_app  # Blockout installed, started and its exports found (beside this file)
 
 import anyio.from_thread
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
@@ -1172,12 +1173,56 @@ def attach(home: Path, jobs: dict, lock: threading.Lock, presets: dict, app=None
         except BaseException:
             shutil.rmtree(folder, ignore_errors=True)
             raise
+        return keep(folder, import_id, name, found)
+
+    def keep(folder: Path, import_id: str, name: str, found: dict) -> dict:
         found = {"id": import_id, "app": found["app"], "title": found.get("title") or Path(name).stem, "file": name,
                  "created": time.time(), "shots": found.get("shots") or [], "cast": found.get("cast") or [],
                  "locations": found.get("locations") or [], "warnings": found.get("warnings") or [],
                  **{key: found[key] for key in ("logline", "motion", "source_script") if found.get(key)}}
         (folder / "import.json").write_text(json.dumps(found, indent=1))
         return found
+
+    # Blockout beside the Studio (blockout.py): installed or not, started on this desktop, its newest export taken in
+    @router.get("/api/suite/blockout")
+    def blockout_state(request: Request) -> dict:
+        local(request)  # it names folders of this computer, and what it starts opens on this computer's desktop
+        return blockout_app.state()
+
+    @router.post("/api/suite/blockout/open")
+    def blockout_open(request: Request) -> dict:
+        local(request, True)
+        return blockout_app.start(home / "logs" / "blockout.log")
+
+    @router.post("/api/suite/blockout/latest")
+    def blockout_latest(request: Request, body: dict | None = None) -> dict:
+        """The newest shot export (or the one named by ``folder``, from the list /api/suite/blockout gives), taken in
+        as if its folder had been zipped and dropped on the Import tab."""
+
+        local(request, True)
+        found = blockout_app.exports()
+        wanted = (body or {}).get("folder")
+        if wanted is not None:
+            found = [one for one in found if one["folder"] == wanted]
+        if not found:
+            raise HTTPException(404, "no Blockout shot export found: export a shot in Blockout's Deliver panel first"
+                                if wanted is None else "that export is no longer there")
+        one = found[0]
+        name = f"{one['project']} {one['scene']} {one['shot']}.zip"
+        import_id = time.strftime("%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
+        folder = imports / import_id
+        folder.mkdir(parents=True)
+        upload = folder / "upload.zip"
+        try:
+            try:
+                blockout_app.pack(Path(one["folder"]), upload)
+            except (OSError, ValueError) as error:
+                raise HTTPException(400, f"cannot read this export: {error}") from error
+            described = read_upload(upload, name, "blockout", folder, home)
+        except BaseException:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
+        return keep(folder, import_id, name, described)
 
     @router.get("/api/suite/imports")
     def listed() -> list[dict]:

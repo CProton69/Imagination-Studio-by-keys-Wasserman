@@ -15,7 +15,9 @@ function reaSend(unit, camera = false) {
   const lighting = firstShot.aspects?.lighting?.result || {}, grade = firstShot.aspects?.grade?.result || {};
   const look = [lighting.quality, lighting.color_temp, grade.look, grade.tone].filter(Boolean).join("; ");
   const duration = Number(unit.duration) || Number(source.duration) || 5;
-  Object.assign(C, { goes: "video", start: "text", engine: "h3", h3quality: "standard", res: "480p", up: false,
+  // the canvas nearest the source's own rows, rather than always 480p
+  const res = Number(source.height) >= 1000 ? "2k" : Number(source.height) >= 700 ? "720p" : "480p";
+  Object.assign(C, { goes: "video", start: "text", engine: "h3", h3quality: "standard", res, up: false,
     scene: look, action,
     camera: camera ? framing : "", dialogue: [], soundscape: "", music: "N/A", prompt: "", parts: null,
     image: null, lastImage: null, refs: [], subjects: [], refVideos: [], video_subjects: [], refAudios: [], audio_notes: [],
@@ -25,6 +27,37 @@ function reaSend(unit, camera = false) {
   sync(); go("Create");
   toast(action ? "Remake draft is in Create. Review the action, speakers and camera before rendering."
     : "The report did not describe the action. Write what happens in Create before rendering.");
+}
+// a clip this Studio rendered: its own recipe (sparks/takes.jsonl) goes into Create, prompt as written, at step 4
+function reaRemake(take) {
+  const r = { ...(take.settings || {}), prompt: take.prompt, seed: take.seed, ...(take.recipe || {}) };
+  const cut = !take.recipe && String(take.prompt || "").length >= 500;  // an older line kept only 500 characters
+  const preset = r.preset || "small", quality = String(r.quality || "");
+  const RES_OF = { small: ["480p", false], p720: ["720p", false], p960: ["480p", true], qhd: ["720p", true] };
+  const [res, up] = RES_OF[preset] || [preset, false];
+  const refs = r.references || [], refVideos = r.reference_videos || [], refAudios = r.reference_audios || [];
+  const referenced = refs.length || refVideos.length || refAudios.length || (r.refmods || []).length || /<(Picture|Video|Audio) \d+>/.test(r.prompt || "");
+  Object.assign(C, { goes: "video", start: referenced ? "refs" : r.image ? "own" : "text",
+    res, up, cw: r.width || C.cw, ch: r.height || C.ch,
+    engine: quality.startsWith("fh") ? "fasth3" : quality ? "h3" : C.engine, passes: quality.startsWith("fh") ? quality.slice(2) : C.passes,
+    h3quality: quality && !quality.startsWith("fh") ? quality : "standard",
+    steps: r.steps != null ? String(r.steps) : "", seed: Number(r.seed) || 1,
+    seconds: r.total_seconds || r.seconds || 5, frames: r.frames || null,
+    prompt: r.prompt || "", kept: r.prompt || "", keptLines: "", keptSig: "[]", parts: Array.isArray(r.prompts) ? r.prompts : null, beats: Array.isArray(r.beats) ? r.beats.join("\n") : "",
+    image: r.image || null, lastImage: r.last_image || null,
+    refs: [...refs], subjects: refs.map(() => ""), refVideos: [...refVideos], video_subjects: refVideos.map(() => ""),
+    refAudios: [...refAudios], audio_notes: refAudios.map(() => ""), video_sound: !!r.reference_video_sound,
+    refPasses: r.ref_turbo ? "4" : "20", refmods: (r.refmods || []).map(m => ({ ...m })), motion: null,
+    loras: (r.loras || []).map(l => ({ ...l })), textEncoder: r.text_encoder || "", transformer: r.transformer || "",
+    scene: "", action: "", camera: "", dialogue: [], soundscape: "", music: "N/A", retake: false, job: null, step: 3 });
+  sync(); go("Create");
+  const missing = referenced && !refs.length && !refVideos.length && !refAudios.length;
+  toast([`Loaded “${take.title || "the clip"}” as it was rendered: ${preset}, ${r.frames ? r.frames + " frames" : (r.total_seconds || r.seconds || 5) + " s"}` +
+    (r.steps ? `, ${r.steps} passes` : "") + `, seed ${r.seed ?? 1}.`,
+    cut ? "This clip was rendered before the Studio kept whole prompts: only its first 500 characters were saved, so finish the prompt before rendering." : "",
+    missing ? "Its reference pictures were not recorded: add them again in step 2, in the order the prompt names them." : "",
+    "You can change the size, passes or reference pictures and the prompt stays; it names <Picture 1>, <Picture 2>… in the order of step 2, so edit its subject lines if you swap characters. “Rebuild” discards it.",
+    "Change the seed for a new take."].filter(Boolean).join(" "), 15000);
 }
 function reaReportPanel() {
   const r = REA.report;
@@ -38,8 +71,12 @@ function reaReportPanel() {
       el("button", { class: "small", onclick: () => { REA.report = null; REA.reportJob = null; render(); } }, "Close")),
     el("p", { class: "note" }, (r.source && (r.source.filename || r.source.file) || "Video") + " · " + (r.strategy || "breakdown")),
     el("p", { class: "note" }, "The report is an analysis, not a recreation. Its observations and AI/filmed classifications are uncertain when image reading was unavailable. Review the shot frames in the full report before using them. Source frames in the report are not attached to Create; upload one there if needed."),
+    r.take ? el("div", { class: "row", style: "margin:10px 0" },
+      el("button", { class: "hot", onclick: () => reaRemake(r.take) }, "Remake with its own settings"),
+      el("span", { class: "note fit" }, "This Studio rendered the clip (" + (r.take.title || r.take.job) + "): Create gets its prompt, size, length, passes, seed, LoRAs" +
+        (r.take.recipe ? " and references" : ". It was rendered before whole recipes were kept, so its prompt is cut at 500 characters and its reference pictures are not known") + ".")) : null,
     el("div", { class: "row", style: "margin:10px 0" },
-      el("button", { class: "hot", onclick: () => reaSend((r.units || [])[0] || { duration: r.source?.duration, brief: [] }, !(r.units || []).length) }, "Send draft to Create"),
+      el("button", { class: r.take ? "" : "hot", onclick: () => reaSend((r.units || [])[0] || { duration: r.source?.duration, brief: [] }, !(r.units || []).length) }, "Send draft to Create"),
       el("span", { class: "note fit" }, (r.units || []).length
         ? "Starts with the first AI generation unit. Check its action and speaker before rendering."
         : "This report has no AI generation unit. This starts an H3 draft with its measured pan and zoom; write the scene and action yourself.")),
